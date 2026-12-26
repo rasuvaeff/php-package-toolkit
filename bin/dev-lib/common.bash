@@ -17,12 +17,15 @@ dev_log() {
 }
 
 # All package directories: top-level dirs with a composer.json that carries no
-# {{...}} placeholders (excludes templates/, which does have a composer.json).
+# {{...}} placeholders (excludes templates/, which does have a composer.json)
+# and is not an application ("type": "project": it has no package gates, its
+# own Makefile is the entry point).
 dev_list_packages() {
   local d
   for d in "$WORKSPACE_ROOT"/*/; do
     [ -f "$d/composer.json" ] || continue
     grep -q '{{' "$d/composer.json" && continue
+    grep -qE '"type"[[:space:]]*:[[:space:]]*"project"' "$d/composer.json" && continue
     basename "$d"
   done
 }

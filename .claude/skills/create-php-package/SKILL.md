@@ -56,8 +56,19 @@ Copy these files from `templates/` and replace placeholders:
 ### 3. Create directories
 
 ```bash
-mkdir -p src tests tests/Integration examples build
+mkdir -p src tests tests/Integration examples build benchmarks
 touch build/.gitkeep
+```
+
+`testo.php` declares a `Benchmarks` suite on `benchmarks/`. Git does not track
+an empty directory, so a package without a benchmark builds green locally and
+fails every CI job with `File or directory not found: …/benchmarks` (happened
+to context-cli and context-db on their first push, 2026-10-15). Before the
+first commit, either add a real `<ClassName>Bench.php` (preferred — one per
+CPU-bound operation) or `touch benchmarks/.gitkeep`. Verify with a fresh clone:
+
+```bash
+git clone -q . /tmp/x && ls /tmp/x/benchmarks
 ```
 
 ### 4. Add runtime dependencies to composer.json

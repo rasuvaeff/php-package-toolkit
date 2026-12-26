@@ -35,16 +35,33 @@ There is no PHP/Composer on the host — everything runs through Docker
 | `.github/ISSUE_TEMPLATE/bug_report.yml` | `templates/.github/ISSUE_TEMPLATE/bug_report.yml` | Unchanged |
 | `.github/ISSUE_TEMPLATE/feature_request.yml` | `templates/.github/ISSUE_TEMPLATE/feature_request.yml` | Unchanged |
 | `.github/ISSUE_TEMPLATE/config.yml` | `templates/.github/ISSUE_TEMPLATE/config.yml` | Unchanged — no placeholders (Discussions is disabled on every repository) |
+| `.github/CODEOWNERS` | `templates/.github/CODEOWNERS` | Verbatim — `* @rasuvaeff` |
+| `.github/dependabot.yml` | `templates/.github/dependabot.yml` | Verbatim. The rollout is lazy: a published package without the file gets it in its next PR, whatever that PR is about (owner's decision 2026-11-28; 21 of 99 repositories had it) |
 | `src/` | Create | One class = one file |
 | `tests/` | Create | `<ClassName>Test.php` for every class |
 | `tests/Integration/` | Create | If tests against external services are needed |
-| `benchmarks/` | Create | `<ClassName>Bench.php` — one class with `#[Bench]` per CPU-bound operation |
+| `benchmarks/` | Create | `<ClassName>Bench.php` — one class with `#[Bench]` per CPU-bound operation. **It must reach git**: `testo.php` declares a `Benchmarks` suite, git does not store an empty directory, and the first CI run then fails in every job with `File or directory not found: …/benchmarks`. No CPU-bound operation — commit `benchmarks/.gitkeep` |
 | `examples/` | Create | `README.md` plus example scripts |
 | `build/` | `.gitkeep` | For coverage reports |
 | `src/Migration/` | `*-db` only | `yiisoft/db-migration` migrations live under the package namespace, not in `migrations/`. See "Packages with migrations" |
 | `UPGRADE.md` | Majors with manual steps | What the user must do by hand (SQL, config replacement) before upgrading |
 | `resources/skills/rasuvaeff-<kebab>/SKILL.md` | `templates/optional/SKILL.md` | The agent skill the package ships to its consumers, wired through `extra.skills.source`. See "extra: the shipped agent skill" |
 | `tests/Integration/CrossDatabaseMigrationTest.php` | `templates/optional/tests/Integration/` (`*-db` only) | Applies the real migration to live MySQL/PostgreSQL. See "Packages with migrations" |
+
+## CODEOWNERS: a lazy rollout
+
+The next PR into an existing `rasuvaeff/*` repository, whatever its subject,
+also adds `.github/CODEOWNERS` from `templates/.github/CODEOWNERS`. New
+repositories get the file at once. There is no separate mass wave.
+
+If the repository already has a CODEOWNERS (in `.github/`, the root or `docs/`),
+keep its owners and its specific rules: add `* @rasuvaeff` as the general rule at
+the top, and only when no such rule exists. More specific rules must come after
+it — GitHub applies the last match.
+
+The file names the owner of every file and triggers automatic review requests.
+Requiring the owner's approval is a separate branch-protection setting; this task
+touches CODEOWNERS only and leaves branch protection alone.
 
 ## Template placeholders
 
@@ -64,7 +81,7 @@ There is no PHP/Composer on the host — everything runs through Docker
     "name": "rasuvaeff/<kebab-case>",
     "type": "library",
     "license": "BSD-3-Clause",
-    "php": "8.3 - 8.5",
+    "php": "8.3 - 8.6",
     "authors": [{"name": "Victor Razuvaev", "email": "rasuvaeff@gmail.com"}],
     "homepage": "https://github.com/rasuvaeff/<kebab-case>",
     "support": {
@@ -250,7 +267,7 @@ and you get a deliberate error (pick one).
 Verifying the merge without publishing a new major: `bin/config-merge-harness`:
 
 ```bash
-bin/config-merge-harness @filestorage --with=yiisoft/cache:^3.2 --with=yiisoft/db-sqlite:^2.0
+bin/config-merge-harness @filestorage --with=yiisoft/cache:^3.2 --with=yiisoft/db-sqlite:^2.0 --with=yiisoft/di:^1.4
 bin/config-merge-harness yii3-settings,yii3-settings-db
 ```
 
@@ -603,7 +620,7 @@ reinvent it.
 
 ### build.yml
 
-- PHP matrix: `8.3`, `8.4`, `8.5`. `fail-fast: false`.
+- PHP matrix: `8.3`, `8.4`, `8.5`, `8.6`. `fail-fast: false`.
 - Coverage job: PHP `8.4`, `pcov`, mutation testing.
 - Prefer-lowest job: `composer update --prefer-lowest --prefer-stable`, then `composer build`.
 - Backward compatibility job: `composer bc-check -- --from=<latest-tag>` when a tag exists.
@@ -728,6 +745,40 @@ reinvent it.
     on `release-check` (see the "Helper generator" row above).
   A dependency edit; it needs no issue-first. **Do not apply when the change is
   strictly orthogonal** (docs or `examples/` only).
+- **PHP 8.6 is a mandatory matrix entry, without `--ignore-platform-req`**
+  (owner's decision 2026-11-21). In `templates/`: `"php": "8.3 - 8.6"`, "PHP 8.6"
+  in `branch-protection.json`, and on 8.6 the `build` job first runs
+  `composer remove --dev --no-update` for `roave/backward-compatibility-check`
+  and `maglnet/composer-require-checker` (both require `~8.4.0 || ~8.5.0`), then
+  `validate --strict`, `normalize --dry-run`, `psalm`, `test` — without `cs`
+  (php-cs-fixer refuses 8.6 syntax) and without require-checker. On 8.3–8.5 it is
+  the full `composer build`. The BC job runs on 8.5: roave compares sources
+  statically, so one version is enough. **Do not use `--ignore-platform-req`**: it
+  drops the upper PHP bound of every dependency and hides a real incompatibility.
+  A package is released once all of its `rasuvaeff/*` dependencies, in `require`
+  **and** `require-dev`, are out with 8.6 support; packages that depend on a
+  yiisoft/* package without 8.6 wait for the yiisoft release. This rollout goes
+  as an ordered wave, not lazily (issue-first `enhancement`: the PHP constraint is
+  part of the contract). After a package's release, add "PHP 8.6" to its `master`
+  protection once the check has reported: a required check that CI does not have
+  leaves every PR in "Expected".
+- **roave on PHP 8.3: `policy.advisories.ignore-id`, not dropping it and not
+  `--ignore-platform-req`.** Two advisories, `PKSA-m8t6-hj2n-hhkz` and
+  `PKSA-kg1r-7jcr-ypvg`, cover the whole installable range of the abandoned
+  `azjezz/psl`, and there will never be a patch; roave 8.20+ pins
+  `php: ~8.4.0 || ~8.5.0`. So on 8.3 `roave ^8.0` has no installable version, and
+  the next CI run of any package is red there. The package's `composer.json`
+  lists both IDs under `config.policy.advisories.ignore-id` (owner's decision
+  2026-12-14; `templates/composer.json` already carries them). The exception is
+  deliberately narrow: the vulnerable package exists only in the dev chain of
+  roave ≤ 8.19, only on 8.3, only in CI, and a consumer never installs it. The
+  limits: only IDs that will never be patched, only dev tools, only by
+  enumeration — never a blanket ignore or `policy.advisories.block: false`.
+  Composer 2.11 also blocks PAST revisions: a tag with a now-blocked dependency
+  does not install in roave's sandbox, and `Backward compatibility` turns red on
+  a clean current tree. The BC step in the template therefore copies the
+  package's ignore list into the runner's global config. The incident and the
+  details are in `docs/evolved-rules.md` ER-051.
 - **Moving to Psalm 7 — the same rider, equally lazy** (owner's decision
   2026-11-04). If a PR already touches a package on `"vimeo/psalm": "^6.16"`,
   raise it to `"^7.0"` in that same PR (one major, not a union), run
@@ -1104,6 +1155,14 @@ LLM agent's context on single runs.
 
 ### Docker commands
 
+**A persistent COMPOSER_HOME in package Makefiles.** `templates/Makefile` mounts
+`~/.composer-docker` as `COMPOSER_HOME`. Without it the dist cache lives in the
+container's `/tmp` and every install downloads everything again (18.6s against
+2.5–10s warm). The Makefile is excluded from the replication manifest because its
+bench and integration targets differ per package, so on ANY PR into a package
+replace only the `DOCKER :=` line (and its comment block) from the template; never
+copy the whole file. Makefiles with their own image or compose setup are exempt.
+
 Run these from the package root:
 
 ```bash
@@ -1178,13 +1237,30 @@ Or through the Makefile: `make build`, `make cs-fix`, `make psalm`, `make test`.
    required file set, `CLAUDE.md`→`@AGENTS.md`, the absence of
    `@psalm-suppress`/psalm baselines, `@api`/`@internal` on every type in `src/`,
    `#[Covers]`/`#[CoversNothing]` on test classes, that `@api` types are mentioned
-   in `README.md`/`llms.txt`, lint plus execution of the server-independent
+   in `README.md`/`llms.txt`, that `README.md` and `README.ru.md` have the same
+   structure (sequence of heading levels, code-fence languages, external URLs,
+   relative links after `.ru.md` normalisation, number of anchors; the language
+   switcher and localised fragments are excluded; drift is an ERROR, a missing
+   `README.ru.md` a WARN; `bin/readme_sync_check.py`), lint plus execution of the server-independent
    `examples/*.php`, the absence of stale `make x:y` references in the docs, and
    exactly one `## Unreleased` in `CHANGELOG.md`, above every released version;
+   the lower bounds of direct `require` dependencies against security advisories,
+   each `||` branch separately (`bin/floor_audit.php`, needs Docker and network;
+   WARN, or ERROR with `PKG_AUDIT_FLOORS_STRICT=1`, skipped with
+   `PKG_AUDIT_NO_FLOORS=1`; "not checked" does not mean "clean");
    a `src/` type with logic named in no `#[Covers]` (zero mutants; WARN, or ERROR
    with `PKG_AUDIT_COVERS_STRICT=1`; `docs/evolved-rules.md` ER-003).
    `FAIL` is an error (non-zero exit), `WARN` is informational. After that, the
    manual steps below cover only what the script does not.
+   Content drift inside a pair of README sections is the second level:
+   `bin/dev docs-review` renders the suspicious pairs in full for an agent or a
+   human to judge. It skips packages with structural drift; fix level one first.
+   Do not add `composer audit` to a library's CI: there is no lock file, and
+   Composer 2.9+ does not install vulnerable versions by itself — which is also
+   why `Prefer lowest` never tests a vulnerable minimum. Raise the bound lazily,
+   when the package is touched (issue-first: it is part of the contract). An
+   application with a committed lock file does need
+   `composer audit --locked --abandoned=report` in CI.
 1. **Read the rules**: the root `AGENTS.md` plus the package `AGENTS.md`.
 2. **Files**: check that every file from the "Required file set" table is present.
 3. **Build**: `make build` must pass.
@@ -1321,8 +1397,8 @@ is to release a new patch version. Therefore:
 
 ## Existing packages
 
-The monorepo holds 90 published packages under the `rasuvaeff/*` vendor
-(count taken from Packagist on 2026-10-28). Each
+The monorepo holds 112 published packages under the `rasuvaeff/*` vendor, four of
+them frozen in favour of a successor (count taken from Packagist on 2026-12-26). Each
 lives in its own directory whose name matches the package name, with the
 namespace `Rasuvaeff\<PascalCase>` (kebab → PascalCase, see "Naming"). A
 directory with a `composer.json` but no remote (an intentionally unpublished

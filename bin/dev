@@ -20,6 +20,7 @@
 #   replicate:files [pkgs]             copy manifest files from templates/ into packages
 #   replicate:copy-file <src> <dst> [pkgs]   ad-hoc copy of one file into packages
 #   changelog:add "<entry>" [pkgs]     add entry to ## Unreleased (--type=changed by default)
+#   docs-review [pkgs]                 README.md <-> README.ru.md semantic drift report (LLM-ready)
 #   help                               this help
 #
 # Selector:
@@ -100,6 +101,10 @@ case "$cmd" in
   changelog:add)
     source "$DEV_BIN_DIR/dev-lib/changelog.bash"
     cmd_changelog_add
+    ;;
+  docs-review)
+    source "$DEV_BIN_DIR/dev-lib/docs-review.bash"
+    cmd_docs_review
     ;;
   help | --help | -h)
     usage

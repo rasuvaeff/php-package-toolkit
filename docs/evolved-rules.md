@@ -1047,6 +1047,70 @@ account-wide retrofit.
 
 **Status:** active
 
+### ER-051 — `roave/backward-compatibility-check` cannot be installed on PHP 8.3: all of `azjezz/psl` is under an advisory, and no patch is coming
+
+**Source:** the first CI run of `hongbao` v1.0.0, 2026-12-14 — a new package
+failed at `composer install` in the `PHP 8.3` and `Prefer lowest` jobs while the
+local run was entirely green.
+
+**Rule:** two advisories (both reported 2026-10-28) cover the whole installable
+range of `azjezz/psl`. No patch exists and none will: the monolith is abandoned,
+and its continuation lives in the split packages `php-standard-library/*` (6.4+):
+
+- `PKSA-m8t6-hj2n-hhkz` / GHSA-q8cp-xq93-r9jr — filesystem,
+  `create_temporary_file()` without exclusive creation, medium, `>=1.5.0, <6.4.0`;
+- `PKSA-kg1r-7jcr-ypvg` / GHSA-3vrh-x3c6-5h36 — a TLS context shared between
+  clients of one listener, high, `>=5.0.0, <6.4.0`.
+
+Composer 2.9+ refuses to install vulnerable versions by itself. For roave that
+means:
+
+- roave 8.20+ (8.27 included) pins `php: ~8.4.0 || ~8.5.0`, so on 8.3 it is
+  rejected by platform;
+- roave ≤ 8.19 requires `azjezz/psl ^2.3.1 … ^4.2.1`, a range entirely under the
+  advisories, so the resolver refuses it.
+
+On PHP 8.3, then, `roave ^8.0` has no installable version at all, and upstream
+will not fix that.
+
+**Decision (2026-12-14):** the package's `composer.json` carries
+`"config": {"policy": {"advisories": {"ignore-id": [<the listed IDs>]}}}`;
+`templates/composer.json` already has both. It is a deliberate, narrow exception:
+
+- the vulnerable code exists only in the dev chain of roave ≤ 8.19, and only
+  where resolution happens on PHP 8.3; on 8.4/8.5 roave 8.27 pulls the clean split
+  packages and `azjezz/psl` is not installed;
+- nothing reaches the consumer: there is no lock file and `require-dev` is not
+  transitive;
+- both advisories stay unpatched forever, so the ignore does not postpone a fix —
+  it records that there is none.
+
+The limits: only IDs that will never be patched, only dev tools, strictly by
+enumeration. Forbidden: `policy.advisories.block: false`, ignoring a whole
+package through `policy.advisories.ignore`, and `--ignore-platform-req` (which
+also hides real incompatibilities).
+
+**Local trap:** the `composer:2` image ships PHP 8.5, so a local
+`composer install` is green and the difference shows only in CI on 8.3. To
+simulate it without a push: a copy of `composer.json` with
+`"platform": {"php": "8.3.37"}` and `composer update --dry-run`.
+
+**The BC job and old tags (2026-12-17).** Composer 2.11 blocks PAST revisions
+too. roave installs the FROM tag's dependencies into a temporary clone
+(`--install-development-dependencies`), so a tag with a now-blocked dependency
+dies before any comparison, and `Backward compatibility` is red on a clean
+current tree. First seen in `yii3-idempotency-redis` and
+`yii3-maintenance-mode`: `predis ^2.2` in the `require` of tag v1.0.1, already
+`^3.8` on master. The fix, in the BC step of
+`templates/.github/workflows/build.yml`: before `composer bc-check`, copy the
+package's `policy.advisories.ignore-id` into the runner's global Composer config.
+One list then governs both our resolution and the comparison sandbox; the old
+revision's code is only analysed, never executed. A package with a runtime
+dependency under an advisory in an old tag adds those IDs to its own list as well;
+for the current tree they are inert.
+
+**Status:** active
+
 ### ER-047 — Silent exit 255 in testo: an E_ERROR inside the runner's output buffer dies without diagnostics
 
 **Date:** 2026-08-15 (found during work on `rasuvaeff/domain-monitor`, PR #38).

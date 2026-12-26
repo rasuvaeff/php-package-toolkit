@@ -15,6 +15,8 @@
 # Env:
 #   PKG_AUDIT_NO_EXAMPLES=1   skip the examples lint/run check (fast structural-only run)
 #   PKG_AUDIT_COVERS_STRICT=1 make the mutation-blind check (check 9) an ERROR instead of a WARN
+#   PKG_AUDIT_NO_FLOORS=1     skip the vulnerable-floor check (check 10; needs Docker and network)
+#   PKG_AUDIT_FLOORS_STRICT=1 make a vulnerable floor an ERROR instead of a WARN
 #
 # Exit code: non-zero if any audited package has at least one ERROR.
 
@@ -24,6 +26,8 @@ set -uo pipefail
 # repositories. Defaults to the parent of bin/, overridable for a workspace
 # laid out elsewhere (the same convention as bin/dist-smoke and
 # bin/add-benchmarks-infra).
+# The helper scripts live next to this one, whatever the workspace root is.
+BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${MONOREPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 
 # Files required by the "Required file set" table in the root AGENTS.md.
@@ -177,12 +181,14 @@ audit_one() {
   while IFS= read -r srcfile; do
     [ -n "$srcfile" ] || continue
     grep -qE '^[[:space:]]*(abstract +|final +|readonly +)*(class|interface|trait|enum)[[:space:]]+[A-Za-z_]' "$srcfile" || continue
-    # The tag as a docblock line of its own (` * @api`), not the word inside a
-    # sentence: `Outcome` says "It was `@api` by 0.8" while being `@internal`,
-    # and the prose match reported it as undocumented public API.
-    if grep -qE '^[[:space:]]*\*[[:space:]]*@api([[:space:]]|$)' "$srcfile"; then
+    # The tag as a docblock line of its own (` * @api`) or a one-line docblock
+    # (`/** @api */`), not the word inside a sentence: `Outcome` says "It was
+    # `@api` by 0.8" while being `@internal`, and the prose match reported it
+    # as undocumented public API. The one-line form is a valid docblock — the
+    # `-db` console commands and `payments*` use it, and it was reported missing.
+    if grep -qE '^[[:space:]]*(/\*\*|\*)[[:space:]]*@api([[:space:]]|\*/|$)' "$srcfile"; then
       api_types+=("$srcfile")
-    elif ! grep -qE '^[[:space:]]*\*[[:space:]]*@internal([[:space:]]|$)' "$srcfile"; then
+    elif ! grep -qE '^[[:space:]]*(/\*\*|\*)[[:space:]]*@internal([[:space:]]|\*/|$)' "$srcfile"; then
       bad_api+=("${srcfile#$pkg/}")
       err "src type without @api/@internal: ${srcfile#$pkg/}"
     fi
@@ -218,6 +224,28 @@ audit_one() {
   done
   w=${#undoc[@]}
   check_line "api in docs" 0 "$w" "$([ "$w" -gt 0 ] && echo "${undoc[*]}")"
+
+  # 5.5 README.md ↔ README.ru.md structural sync ------------------------------
+  # The root AGENTS.md rule: any README.md edit lands in README.ru.md in the same
+  # commit. The pair drifts silently over time (a section added to one side, a
+  # fence reworked on the other); this check compares what a translation keeps
+  # equal — heading-level sequence, fence languages, external URLs, relative
+  # links, anchor counts — and reports only the real drift. The language-switch
+  # pair (README.ru.md ↔ README.md) and localized fragments are exempted.
+  # A package without README.ru.md is a WARN, not an ERROR: an application has one of
+  # its own and two older packages never carried it; fixing those is a separate
+  # sweep, not an audit failure.
+  local sync_out sync_err=0 sync_warn=0
+  sync_out="$(python3 "$BIN_DIR/readme_sync_check.py" "$pkg" 2>&1)"
+  if [ -n "$sync_out" ]; then
+    while IFS= read -r line; do
+      case "$line" in
+        ERROR:*) err "README sync: ${line#ERROR: }"; sync_err=$((sync_err + 1)) ;;
+        WARN:*)  warn "README sync: ${line#WARN: }"; sync_warn=$((sync_warn + 1)) ;;
+      esac
+    done <<< "$sync_out"
+  fi
+  check_line "readme ru" "$sync_err" "$sync_warn" "$([ $((sync_err + sync_warn)) -gt 0 ] && echo "$sync_out" | head -2 | tr '\n' ' ' | cut -c1-90)…"
 
   # 6. examples lint + run (server-independent only) --------------------------
   audit_examples "$pkg"
@@ -276,7 +304,7 @@ audit_one() {
       else
         warn "src type with logic named in no #[Covers] (zero mutants): $blind_line"
       fi
-    done < <(python3 "$REPO_ROOT/bin/covers_audit.py" --package "$pkg" 2>/dev/null)
+    done < <(python3 "$BIN_DIR/covers_audit.py" --package "$pkg" 2>/dev/null)
     if [ "${PKG_AUDIT_COVERS_STRICT:-0}" = 1 ]; then
       check_line "mutation blind" "${#blind[@]}" 0 "$([ "${#blind[@]}" -gt 0 ] && echo "${#blind[@]} types, first: ${blind[0]}")"
     else
@@ -286,6 +314,9 @@ audit_one() {
     warn "mutation blind check skipped: python3 not found"
     check_line "mutation blind" 0 1 "python3 not found"
   fi
+
+  # 10. lowest versions allowed by `require` vs security advisories ------------
+  audit_floors "$pkg"
 
   # summary --------------------------------------------------------------------
   local ne=${#ERRORS[@]} nw=${#WARNS[@]}
@@ -380,6 +411,60 @@ else echo NOVENDOR; fi
   [ "$e" -gt 0 ] && detail="$(grep -E '^(LINTFAIL|RUNFAIL)' <<< "$out" | sed -E 's/^(LINTFAIL|RUNFAIL) //' | tr '\n' ' ')"
   [ "$e" -eq 0 ] && [ -z "$detail" ] && detail="(${#run_files[@]} run, $lintonly lint-only)"
   check_line "examples" "$e" "$w" "$detail"
+}
+
+# Composer refuses to install a version with an advisory, so a vulnerable floor
+# is never installed by `Prefer lowest`: the constraint promises a version no CI
+# run has seen. A check that could not run is a WARN that says so, never a PASS.
+audit_floors() {
+  local pkg="$1"
+  if [ -n "${PKG_AUDIT_NO_FLOORS:-}" ]; then
+    check_line "floors" 0 0 "(skipped: PKG_AUDIT_NO_FLOORS)"
+    return
+  fi
+  if ! command -v docker >/dev/null 2>&1; then
+    warn "vulnerable-floor check not run: docker unavailable"
+    check_line "floors" 0 1 "(not checked: docker unavailable)"
+    return
+  fi
+
+  local out rc tmo=()
+  command -v timeout >/dev/null 2>&1 && tmo=(timeout 180)
+  out="$("${tmo[@]}" docker run --rm --network host \
+    -v "$BIN_DIR/floor_audit.php":/floor.php:ro \
+    -v "$pkg/composer.json":/composer.json:ro \
+    composer:2 php /floor.php /composer.json 2>&1)"
+  rc=$?
+
+  if [ "$rc" -ne 0 ] || ! grep -qx 'DONE' <<< "$out"; then
+    local reason
+    reason="$(grep -m1 '^UNCHECKED: ' <<< "$out" | cut -c1-120)"
+    warn "vulnerable-floor check not run: ${reason:-exit $rc}"
+    check_line "floors" 0 1 "(not checked)"
+    return
+  fi
+
+  local line n=0 first=""
+  while IFS= read -r line; do
+    case "$line" in
+      FINDING:*)
+        n=$((n + 1))
+        [ -n "$first" ] || first="${line#FINDING: }"
+        if [ "${PKG_AUDIT_FLOORS_STRICT:-0}" = 1 ]; then
+          err "vulnerable floor: ${line#FINDING: }"
+        else
+          warn "vulnerable floor: ${line#FINDING: }"
+        fi ;;
+    esac
+  done <<< "$out"
+
+  local detail=""
+  [ "$n" -gt 0 ] && detail="$n branch(es), first: ${first%% \"*}"
+  if [ "${PKG_AUDIT_FLOORS_STRICT:-0}" = 1 ]; then
+    check_line "floors" "$n" 0 "$detail"
+  else
+    check_line "floors" 0 "$n" "$detail"
+  fi
 }
 
 # ── package discovery ─────────────────────────────────────────────────────────

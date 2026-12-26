@@ -104,6 +104,25 @@ suites, and so on) — the reasons are listed in the manifest's comment. Before
 adding a file to the manifest, make sure of two things: it is meant to be
 identical in every package, AND the template is the canonical version.
 
+## docs-review
+
+```bash
+bin/dev docs-review            # every package with a README.md + README.ru.md pair
+bin/dev docs-review @ab        # by selector
+```
+
+- Level two of the bilingual README check. Level one is the structural
+  `readme_sync_check.py` inside `bin/package-audit`: headings, fences, URLs, anchors.
+- It pairs sections by position, flags disproportionate ones (words outside
+  fences, fences, links; the threshold is a ratio of 2.2 or more with at least 40
+  English words, or an empty half against at least 30 words) and renders each
+  flagged pair with the FULL text of both sides under an instruction: material
+  ready for an LLM review or for reading yourself. The English text is the
+  reference the Russian one is judged by.
+- Structural drift is not in the report: a package that fails `readme_sync_check`
+  is told to fix level one first.
+- The exit code is always 0: this is a review document, not a gate.
+
 ## Options (summary)
 
 | Option | Where it applies | Meaning |

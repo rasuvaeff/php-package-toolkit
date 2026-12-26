@@ -1,9 +1,9 @@
 # Package families
 
 A map of what the workspace holds, for orientation before reading `AGENTS.md`
-(the rulebook) or `docs/evolved-rules.md` (the incident catalogue). Ninety
-published `rasuvaeff/*` packages (Packagist, 2026-10-28), mostly Yii3 ecosystem
-integrations plus framework-agnostic primitives. Each directory is an
+(the rulebook) or `docs/evolved-rules.md` (the incident catalogue). 112
+published `rasuvaeff/*` packages (Packagist, 2026-12-26; four are frozen in favour
+of a successor): framework-agnostic cores and primitives, and Yii3 integrations. Each directory is an
 independent Composer package with its own git history, CI and Packagist entry —
 a meta-repo, not a single project.
 
@@ -17,22 +17,47 @@ full list is `bin/dev aliases`); a family with no selector is spelled out.
 
 ```
 @ab            yii3-ab-testing → -db | -clickhouse | -web | -outbox
-@outbox        yii3-outbox → -db | -clickhouse | -webhooks-bridge (bridges to @webhooks)
-@webhooks      yii3-webhooks → -db
 @flags         yii3-feature-flags → -db | -ui
 @settings      yii3-settings → -db | -ui
 @audit         yii3-audit-log → -db (also consumed by yii3-mcp-audit-log-bridge)
-@idempotency   yii3-idempotency → -db | -redis
 @tenancy       yii3-tenancy → -db
 @workflow      yii3-workflow → -db
 @utm           yii3-utm → -db
 @filestorage   yii3-filestorage → -db | -flysystem | -web | -attachments | -images
-@mcp           yii3-mcp → -audit-log-bridge | -rbac-bridge | -telemetry-bridge
 @telemetry     yii3-telemetry → -otel (consumed by yii3-mcp-telemetry-bridge)
 @metrics       yii3-metrics → -prometheus | -otel
 @clickhouse    clickhouse-toolkit (framework-agnostic) → yii3-clickhouse-toolkit
                (also a runtime dep of yii3-ab-testing-clickhouse, yii3-outbox-clickhouse)
-payments       payments → payments-testing (the shipped test doubles)
+```
+
+## Framework-agnostic core + adapters
+
+These families began as Yii3 packages. The core now has no framework dependency,
+`-testing` ships the storage contract checks, and the `yii3-*` packages are
+adapters. The `bin/dev` selectors `@outbox`, `@webhooks`, `@idempotency` and `@mcp`
+still match only the `yii3-*` members; name the cores explicitly.
+
+```
+outbox         outbox → outbox-pdo | outbox-testing
+               yii3-outbox-db | yii3-outbox-clickhouse
+webhooks       webhooks → webhooks-pdo | webhooks-testing | yii3-webhooks-db
+               outbox-webhooks-bridge joins outbox and webhooks
+idempotency    idempotency → idempotency-pdo | idempotency-redis | idempotency-testing
+               yii3-idempotency → -db | -redis (Yii3 wiring)
+mcp            mcp → mcp-openapi (also on openapi-contract)
+               laravel-mcp | symfony-mcp | yii3-mcp
+               yii3-mcp-audit-log-bridge | -rbac-bridge | -telemetry-bridge
+payments       payments → payments-stripe | payments-paypal
+               payments-testing (the shipped test doubles)
+```
+
+Frozen, abandoned on Packagist in favour of the package on the right:
+
+```
+yii3-outbox                  → outbox
+yii3-webhooks                → webhooks
+yii3-outbox-webhooks-bridge  → outbox-webhooks-bridge
+property-testing             → property-testing-testo
 ```
 
 ## Framework-agnostic primitives
@@ -46,6 +71,7 @@ duration            type-safe immutable duration value object
 retry               closure-first retry with backoff, jitter, PSR-18 support → duration
 circuit-breaker     circuit breaker with in-memory, APCu and Redis backends → duration
 bulkhead            cross-process concurrency limiter for PHP-FPM (Redis/APCu) → duration
+concurrency-limits  adaptive concurrency limiter whose limit follows latency → bulkhead, duration
 resilience          composes retry, circuit breaker and bulkhead in the correct order
 media-converter     type-safe wrapper over the ffmpeg/ffprobe subprocess → bulkhead, duration, retry
 result              typed Result and Option primitives
@@ -56,13 +82,15 @@ schema              schema-as-code combinators: validation, generation, JSON Sch
 json-ld             JSON-LD 1.1 processor: expand, flatten, node API, RDF, N-Quads
 link-preview        SSRF-safe PSR-18 fetching plus OpenGraph/Twitter/HTML metadata
 pinned-http-client  PSR-18 client for untrusted URLs: resolves, checks and pins every address
+hongbao             splits a sum into random shares with an exact-sum guarantee
+prompt-payload      token-efficient serialization of structured data for LLM prompts
 domain-monitor      HTTP, SSL, WHOIS, DNS, ports, security headers, robots.txt, sitemaps
 ```
 
 ## Standalone Yii3 integrations
 
 ```
-yii3-recaptcha, yii3-turnstile, yii3-centrifugo, yii3-respect-validation,
+yii3-recaptcha, yii3-turnstile, yii3-altcha, yii3-centrifugo, yii3-respect-validation,
 yii3-health-check, yii3-maintenance-mode, yii3-seo, yii3-api-problem
 yii3-correlation-id → yii3-api-problem
 ```
@@ -76,6 +104,7 @@ package above:
 @property-testing  property-testing-core — framework-agnostic property-based testing
                    engine: generators, shrinking, runner, regression corpus, events
                    → -testo | -phpunit | -names | -openapi
+                   -sim: deterministic simulation helpers, no dependency on the core
                    (property-testing 2.x is frozen and abandoned in favour of -testo)
 @understudy        understudy — test double library with a call-closure API
                    → -testo | -phpunit | -psalm | -phpstan

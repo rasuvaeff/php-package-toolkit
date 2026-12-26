@@ -16,7 +16,7 @@
         "source": "https://github.com/rasuvaeff/{{PACKAGE_KEBAB}}"
     },
     "require": {
-        "php": "8.3 - 8.5"
+        "php": "8.3 - 8.6"
     },
     "require-dev": {
         "ergebnis/composer-normalize": "^2.51",
@@ -49,6 +49,14 @@
         "platform": {
             "ext-bcmath": "1.0.0",
             "ext-intl": "1.0.0"
+        },
+        "policy": {
+            "advisories": {
+                "ignore-id": [
+                    "PKSA-m8t6-hj2n-hhkz",
+                    "PKSA-kg1r-7jcr-ypvg"
+                ]
+            }
         },
         "sort-packages": true
     },
