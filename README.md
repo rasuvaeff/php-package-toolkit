@@ -17,10 +17,10 @@ This is a **showcase, not a product.**
 - Nothing here is on Packagist. There is no versioning, no backwards-compatibility
   promise, and no support commitment.
 - It is published because the interesting part is not the code — it is the
-  answer to "how does one person keep 90 packages consistent, statically clean,
+  answer to "how does one person keep 112 packages consistent, statically clean,
   mutation-tested and release-safe?" That answer is a process, and this is the
   process, verbatim.
-- **It is a snapshot, last refreshed 2026-11-10, not a mirror.** The working copy lives in
+- **It is a snapshot, last refreshed 2026-12-26, not a mirror.** The working copy lives in
   a private monorepo and keeps moving; this repository is not expected to track
   it. Read it as a record of how the packages were built, not as the current
   state of anyone's build system. The packages themselves are the living
@@ -33,7 +33,7 @@ Copy anything you find useful. Expect to adapt it.
 | Path | What it is |
 |---|---|
 | [`AGENTS.md`](AGENTS.md) | The rulebook. File set, code style, test conventions, CI requirements, security rules, naming, and the four end-to-end processes (create / build / review / publish a package) |
-| [`docs/evolved-rules.md`](docs/evolved-rules.md) | `ER-001` … `ER-050` — a numbered catalogue of concrete engineering gotchas found in production work: CI traps, static-analysis conflicts, mutation-testing quirks, DI wiring pitfalls, release-process incidents. Each entry records what broke, why, and the rule that came out of it |
+| [`docs/evolved-rules.md`](docs/evolved-rules.md) | `ER-001` … `ER-051` — a numbered catalogue of concrete engineering gotchas found in production work: CI traps, static-analysis conflicts, mutation-testing quirks, DI wiring pitfalls, release-process incidents. Each entry records what broke, why, and the rule that came out of it |
 | [`DEV-TOOL.md`](DEV-TOOL.md) | How to drive `bin/dev` |
 | [`templates/`](templates/) | The skeleton a new package is cut from: `composer.json`, psalm/rector/infection/php-cs-fixer configs, `Makefile`, hardened GitHub Actions workflows, branch-protection payload, doc stubs |
 | [`templates/optional/`](templates/optional/) | What a package takes only when it needs it: the shipped agent-skill stub, a property-test generator provider, the `*-db` cross-database migration test and its ungated `database-integration` job, and the documentation-site CI (Pages build, external-link checker, Vale config) |
@@ -41,7 +41,9 @@ Copy anything you find useful. Expect to adapt it.
 | [`docs/mutation-honest-msi.md`](docs/mutation-honest-msi.md) | The audit that changed the mutation gate: `infection --with-uncovered` across every package showed 19% of all mutants had never existed, and only 4 of 75 packages met their own `minMsi` once they did |
 | [`docs/package-families.md`](docs/package-families.md) | The map: which packages are cores, which are backends, which primitives everything else depends on, and the `bin/dev` selector for each family |
 | [`bin/dev`](bin/dev) + [`bin/dev-lib/`](bin/dev-lib/) | Batch operations across packages — parallel `exec`/`build`/`test`/`psalm`, batch git with `--dry-run`, batch CHANGELOG entries, template replication |
-| [`bin/package-audit`](bin/package-audit) | Deterministic per-package audit: required files, `@api`/`@internal` on every type, `#[Covers]` on every test class, no psalm suppressions, docs mention every public type, examples actually run |
+| [`bin/package-audit`](bin/package-audit) | Deterministic per-package audit: required files, `@api`/`@internal` on every type, `#[Covers]` on every test class, no psalm suppressions, docs mention every public type, the English and Russian READMEs have the same structure, lower dependency bounds are free of known advisories, examples actually run |
+| [`bin/readme_sync_check.py`](bin/readme_sync_check.py) + [`bin/docs_review.py`](bin/docs_review.py) | Two levels of keeping a bilingual README honest: a structural check that fails the audit, and `bin/dev docs-review`, which lays out suspicious section pairs in full for a reviewer |
+| [`bin/floor_audit.php`](bin/floor_audit.php) | Checks the lowest version each `require` constraint allows against security advisories. Composer refuses to install a vulnerable version, so no CI job ever tests that minimum |
 | [`bin/build-digest`](bin/build-digest) | Runs a composer script in Docker and prints one `PASS`/`FAIL` line instead of several hundred — the difference between a usable and an unusable agent session |
 | [`bin/config-merge-harness`](bin/config-merge-harness) | Merges a family of `config-plugin` packages the way a real Yii3 application does, and fails on a `yiisoft/config` duplicate key — the cross-package error no package-level test can see |
 | [`bin/verify-clean-clone`](bin/verify-clean-clone) | Clones a published package into a temp dir and builds it there, so "works on my machine" is never the claim |
@@ -102,13 +104,13 @@ bin/dev list @outbox
 bin/dev build @outbox
 
 # one package, hundreds of lines of output reduced to one
-bin/build-digest yii3-outbox build
+bin/build-digest outbox build
 
 # conventions check that does not need a human
-bin/package-audit yii3-outbox
+bin/package-audit outbox
 
 # what a consumer actually downloads
-bin/dist-smoke yii3-outbox
+bin/dist-smoke outbox
 
 # which types the mutation gate says nothing about
 bin/covers_audit.py build/covers-audit.json
@@ -152,6 +154,9 @@ wrong. A sample of what is in there:
 - No gate reads the tree a consumer downloads: `composer build`, psalm, testo,
   infection and the audit all read the working tree, and a forgotten
   `export-ignore` line is visible only from the archive (`ER-050`).
+- A dev tool can become uninstallable on one PHP version overnight, when an
+  advisory covers every version of an abandoned dependency and no patch will ever
+  come (`ER-051`).
 - A fatal inside a test dies with a soundless `exit 255` — the runner's output
   buffer swallows the error, and "the runner cannot do X" is the wrong
   conclusion to write into the commit message (`ER-047`).

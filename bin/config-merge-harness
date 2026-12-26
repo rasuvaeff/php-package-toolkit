@@ -96,7 +96,34 @@ trap cleanup EXIT
     printf '  "repositories": [\n'
     for i in "${!packages[@]}"; do
         [ "$i" -gt 0 ] && printf ',\n'
-        printf '    {"type": "path", "url": "../%s", "options": {"symlink": false}}' "${packages[$i]}"
+        pkg="${packages[$i]}"
+        # A path package is versioned after its checkout's branch (dev-master),
+        # which satisfies no "^4.0" a sibling requires once a family pins a
+        # major. Present it as its latest tag instead: the harness checks the
+        # config merge, not which commit of the line is installed. A checkout
+        # whose `branch-alias` already names a later line than the tag — a major
+        # being prepared, or a package with no tag yet — is presented as that
+        # line's first version, so an unreleased family can be merged too.
+        tag="$(git -C "$ROOT/$pkg" describe --tags --abbrev=0 2>/dev/null || true)"
+        read -r name version < <(python3 - "$ROOT/$pkg/composer.json" "${tag#v}" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+tag = sys.argv[2]
+alias = data.get('extra', {}).get('branch-alias', {}).get('dev-master', '')
+line = alias[:-len('.x-dev')] if alias.endswith('.x-dev') else ''
+def key(v):
+    return [int(p) for p in v.split('.')[:2] if p.isdigit()]
+version = tag
+if line and (not tag or key(line) > key(tag)):
+    version = line + '.0'
+print(data['name'], version or '-')
+PY
+)
+        if [ "$version" != "-" ]; then
+            printf '    {"type": "path", "url": "../%s", "options": {"symlink": false, "versions": {"%s": "%s"}}}' "$pkg" "$name" "$version"
+        else
+            printf '    {"type": "path", "url": "../%s", "options": {"symlink": false}}' "$pkg"
+        fi
     done
     printf '\n  ],\n  "require": {\n    "yiisoft/config": "^1.6"'
     for pkg in "${packages[@]}"; do

@@ -235,6 +235,67 @@ rm "$FIXTURE/pkg-b/CHANGELOG.md"
 "$DEV" changelog:add 'Y.' pkg-b >/dev/null 2>&1
 assert_exit $? 1 'changelog:add: missing CHANGELOG.md → fail'
 
+# ── test_docs_review ──────────────────────────────────────────────────────────
+make_pkg pkg-c rasuvaeff/pkg-c
+make_pkg pkg-d rasuvaeff/pkg-d
+make_pkg pkg-e rasuvaeff/pkg-e
+make_readme_pair() { # name body_en body_ru
+  printf '# %s\n\n%s\n' "$1" "$2" >"$FIXTURE/$1/README.md"
+  printf '# %s\n\n%s\n' "$1" "$3" >"$FIXTURE/$1/README.ru.md"
+}
+
+# Symmetric pair: nothing to review.
+make_readme_pair pkg-a   $'Intro.\n\n## Usage\n\nSome usage text with plenty of words to reach the threshold.\n\n```php\necho 1;\n```\n' \
+  $'Вступление.\n\n## Использование\n\nРазвёрнутый русский текст с достаточным количеством слов для порога.\n\n```php\necho 1;\n```\n'
+"$DEV" docs-review pkg-a >/dev/null 2>&1
+assert_exit $? 0 'docs-review: symmetric pair exit 0'
+
+out="$("$DEV" docs-review pkg-a 2>/dev/null)"
+assert_eq "$out" '' 'docs-review: symmetric pair prints nothing'
+
+# Empty RU section (short-but-real EN): flagged outright.
+make_readme_pair pkg-b \
+  $'Intro.\n\n## Configuration\n\nThe configuration block wires the storage through the dependency container with several important notes about overriding the table name and the cipher key for production deployments and for rotating the cipher key across restarts safely.\n\n```php\nreturn [];\n```\n' \
+  $'Вступление.\n\n## Конфигурация\n\n```php\nreturn [];\n```\n'
+out="$("$DEV" docs-review pkg-b 2>/dev/null)"
+grep -q 'RU section is empty' <<<"$out"
+assert_exit $? 0 'docs-review: empty RU section flagged'
+grep -q '### EN (guideline)' <<<"$out"
+assert_exit $? 0 'docs-review: report embeds the EN guideline text'
+
+# Prose ratio drift (EN much longer than RU).
+WORDS_EN="$(printf 'word %.0s' $(seq 1 150))"
+WORDS_RU="$(printf 'слово %.0s' $(seq 1 40))"
+make_readme_pair pkg-c \
+  "Intro.
+
+## Security
+
+$WORDS_EN
+" \
+  "Вступление.
+
+## Безопасность
+
+$WORDS_RU
+"
+out="$("$DEV" docs-review pkg-c 2>/dev/null)"
+grep -q 'EN prose is 150 words vs RU 40' <<<"$out"
+assert_exit $? 0 'docs-review: prose ratio drift flagged'
+
+# Structural drift delegates to readme_sync_check instead of pairing sections.
+make_readme_pair pkg-d \
+  $'Intro.\n\n## Usage\n\nSome text.\n\n## Extra\n\nMore text.\n' \
+  $'Вступление.\n\n## Использование\n\nТекст.\n'
+out="$("$DEV" docs-review pkg-d 2>/dev/null)"
+grep -q 'Structural drift already found by readme_sync_check' <<<"$out"
+assert_exit $? 0 'docs-review: structural drift delegates to level 1'
+
+# Selector without README pairs.
+out="$("$DEV" docs-review pkg-e 2>&1 >/dev/null)"
+grep -q 'no package in the selector carries a README' <<<"$out"
+assert_exit $? 0 'docs-review: selector without pairs reports nothing to do'
+
 # ── summary ───────────────────────────────────────────────────────────────────
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
